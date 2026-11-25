@@ -448,7 +448,7 @@ export default function SettingsPage() {
               </div>
               <div className="px-6 pt-5">
                 <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1.5">App Name</label>
-                <input className={`${inputCls} max-w-xs`} placeholder="e.g. AtlasB2B"
+                <input className={`${inputCls} max-w-xs`} placeholder="e.g. Company Name"
                   value={contactSettings.app_name} onChange={(e) => setCS("app_name", e.target.value)} />
               </div>
               <div className="px-6 py-5">

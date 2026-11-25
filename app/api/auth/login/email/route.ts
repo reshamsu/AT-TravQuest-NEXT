@@ -21,7 +21,7 @@ async function sendOtpEmail(email: string, otp: string): Promise<{ ok: boolean; 
   const appName = process.env.NEXT_PUBLIC_APP_NAME || "TravQuest";
   const html = `
     <div style="font-family:sans-serif;max-width:420px;margin:0 auto;">
-      <h2>Your sign-in code</h2>
+      <h2>Your sign-in code</h2>  
       <p>Enter this code to finish signing in to ${appName}:</p>
       <p style="font-size:28px;font-weight:700;letter-spacing:6px;">${otp}</p>
       <p style="color:#888;font-size:12px;">This code expires in 5 minutes. If you didn't request this, you can ignore this email.</p>

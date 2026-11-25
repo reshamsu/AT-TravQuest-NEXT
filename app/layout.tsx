@@ -22,7 +22,7 @@ const playfair = Playfair_Display({
   display: "swap",
 });
 
-const SITE_URL = "https://www.travquesttravel.com"; // TODO: replace with your production domain
+const SITE_URL = "https://travquesttravel.com";
 
 export const viewport: Viewport = {
   width: "device-width",
