@@ -7,6 +7,14 @@
 		"nodejs_compat",
 		"global_fetch_strictly_public"
 	],
+	"vars": {
+		"NEXT_PUBLIC_GOOGLE_CLIENT_ID": "1005611373572-ll79jclihv49a1svac7cne2hq1hielvm.apps.googleusercontent.com",
+		"NEXT_PUBLIC_SUPABASE_URL": "https://cetwdvlytnggcipugraq.supabase.co",
+		"NEXT_PUBLIC_APP_URL": "https://www.travquesttravel.com",
+		"NEXT_PUBLIC_ALLOWED_EMAIL": "resham.iox@gmail.com",
+		"NEXT_PUBLIC_APP_NAME": "TravQuest Travel",
+		"NEXT_PUBLIC_COMPANY": "TravQuest"
+	},
 	"assets": {
 		"directory": ".open-next/assets",
 		"binding": "ASSETS"
