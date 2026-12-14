@@ -6,21 +6,6 @@ import HideFooter from "@/components/HideFooter";
 import GoogleProvider from "./GoogleProvider";
 import ScrollToTop from "@/components/ScrollToTop";
 import HideWhatsApp from "@/components/HideWhatsApp";
-import { Inter, Playfair_Display } from "next/font/google";
-
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "600", "700", "800"],
-  variable: "--font-inter",
-  display: "swap",
-});
-
-const playfair = Playfair_Display({
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  variable: "--font-playfair",
-  display: "swap",
-});
 
 const SITE_URL = "https://travquesttravel.com";
 
@@ -123,7 +108,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${inter.variable} ${playfair.variable}`}>
+    <html lang="en">
       <head>
         <link rel="preconnect" href="https://pub-8a7f898b82314e1f905b0c3ffd16e076.r2.dev" />
         <link rel="preconnect" href="https://cetwdvlytnggcipugraq.supabase.co" />
