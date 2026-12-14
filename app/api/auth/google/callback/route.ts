@@ -15,7 +15,11 @@ import { DEFAULT_TENANT_COMPANY } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
-const PRODUCTION_URL = "https://www.travquesttravel.com";
+const PRODUCTION_URL = "https://travquesttravel.com";
+const TRUSTED_PRODUCTION_HOSTS = new Set([
+  "travquesttravel.com",
+  "www.travquesttravel.com",
+]);
 
 type OAuthEnvironment = {
   GOOGLE_CLIENT_SECRET?: string;
@@ -49,26 +53,33 @@ function getSafeOrigin(
   env: OAuthEnvironment,
   req: NextRequest
 ): string {
-  const configuredOrigin =
-    env.APP_URL || env.NEXT_PUBLIC_APP_URL;
+  if (
+    req.nextUrl.hostname === "localhost" &&
+    req.nextUrl.protocol === "http:"
+  ) {
+    return req.nextUrl.origin;
+  }
+
+  if (
+    req.nextUrl.protocol === "https:" &&
+    TRUSTED_PRODUCTION_HOSTS.has(req.nextUrl.hostname)
+  ) {
+    return req.nextUrl.origin;
+  }
+
+  const configuredOrigin = env.APP_URL || env.NEXT_PUBLIC_APP_URL;
 
   if (configuredOrigin) {
     const parsed = new URL(configuredOrigin);
 
-    const isHttps = parsed.protocol === "https:";
-    const isLocalhost =
-      parsed.hostname === "localhost" &&
-      parsed.protocol === "http:";
-
-    if (!isHttps && !isLocalhost) {
-      throw new Error("Invalid application origin.");
+    if (
+      (parsed.protocol === "https:" &&
+        TRUSTED_PRODUCTION_HOSTS.has(parsed.hostname)) ||
+      (parsed.hostname === "localhost" &&
+        parsed.protocol === "http:")
+    ) {
+      return parsed.origin;
     }
-
-    return parsed.origin;
-  }
-
-  if (req.nextUrl.hostname === "localhost") {
-    return req.nextUrl.origin;
   }
 
   return PRODUCTION_URL;
@@ -81,22 +92,19 @@ function getGoogleRedirectUri(
   env: OAuthEnvironment,
   origin: string
 ): string {
-  const redirectUri =
-    env.GOOGLE_REDIRECT_URI ||
-    `${origin}/api/auth/google/callback`;
+  const callbackPath = "/api/auth/google/callback";
+  const configuredUri = env.GOOGLE_REDIRECT_URI;
 
-  const parsed = new URL(redirectUri);
+  if (configuredUri) {
+    const configured = new URL(configuredUri);
+    const application = new URL(origin);
 
-  const isHttps = parsed.protocol === "https:";
-  const isLocalhost =
-    parsed.hostname === "localhost" &&
-    parsed.protocol === "http:";
-
-  if (!isHttps && !isLocalhost) {
-    throw new Error("Invalid Google redirect URI.");
+    if (configured.origin === application.origin) {
+      return configured.toString();
+    }
   }
 
-  return parsed.toString();
+  return new URL(callbackPath, origin).toString();
 }
 
 /**
