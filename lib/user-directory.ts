@@ -1,5 +1,10 @@
+
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { ROLE_DB_TO_KEY, ROLE_RANK, type Role } from "@/lib/permissions";
+import {
+  ROLE_DB_TO_KEY,
+  ROLE_RANK,
+  type Role,
+} from "@/lib/permissions";
 import { verifyPassword } from "@/lib/password";
 
 interface AcUserRow {
@@ -11,78 +16,164 @@ interface AcUserRow {
   name: string | null;
 }
 
+const VALID_ROLES = new Set<Role>([
+  "developer",
+  "super_admin",
+  "admin",
+  "manager",
+  "agent",
+  "staff",
+]);
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function getBootstrapEmail(): string | undefined {
+  const value =
+    process.env.ALLOWED_EMAIL ||
+    process.env.NEXT_PUBLIC_ALLOWED_EMAIL;
+
+  return value ? normalizeEmail(value) : undefined;
+}
+
+/**
+ * Retrieve user records.
+ * Database errors are thrown rather than silently treated as missing users.
+ */
 async function findUserRows(email: string): Promise<AcUserRow[]> {
-  const { data } = await supabaseAdmin
+  const normalized = normalizeEmail(email);
+
+  const { data, error } = await supabaseAdmin
     .from("ac_users")
     .select("email, role, status, company, password_hash, name")
-    .ilike("email", email);
-  return data ?? [];
+    .ilike("email", normalized);
+
+  if (error) {
+    console.error("User directory lookup failed:", {
+      message: error.message,
+      code: error.code,
+    });
+
+    throw new Error("Unable to retrieve user account.");
+  }
+
+  return (data ?? []) as AcUserRow[];
 }
 
+/**
+ * Convert database role to application role.
+ */
 function normalizeRole(raw: string): Role {
-  return ROLE_DB_TO_KEY[raw] ?? "staff";
+  const role = ROLE_DB_TO_KEY[raw];
+
+  if (!role || !VALID_ROLES.has(role)) {
+    throw new Error(`Invalid role configured in user directory: ${raw}`);
+  }
+
+  return role;
 }
 
-/** True if this email may sign in: the bootstrap owner email, or an Active
- *  row already in ac_users. Pending (awaiting approval) and Inactive rows
- *  are intentionally excluded — only Active grants sign-in. */
-export async function isAuthorizedEmail(email: string): Promise<boolean> {
-  const allowed = process.env.NEXT_PUBLIC_ALLOWED_EMAIL;
-  if (allowed && email.toLowerCase() === allowed.toLowerCase()) return true;
+/**
+ * Check whether an email is authorized to sign in.
+ */
+export async function isAuthorizedEmail(
+  email: string
+): Promise<boolean> {
+  const normalized = normalizeEmail(email);
+  const bootstrapEmail = getBootstrapEmail();
 
-  const rows = await findUserRows(email);
-  return rows.some((r) => r.status === "Active");
+  if (bootstrapEmail && normalized === bootstrapEmail) {
+    return true;
+  }
+
+  const rows = await findUserRows(normalized);
+
+  return rows.some(
+    (row) =>
+      normalizeEmail(row.email) === normalized &&
+      row.status === "Active"
+  );
 }
 
-/** Verifies email + password for the password/OTP login step. Each ac_users
- *  row carries its own PBKDF2 hash (set at signup or via Add/Edit User).
- *  Rows created before per-user passwords existed have no hash yet, so they
- *  fall back to the legacy shared DEMO_PASSWORD until an admin sets a real
- *  one — this keeps pre-existing accounts working without a forced reset.
- *  The bootstrap owner email is checked regardless of row status (or even
- *  if no row exists yet), so the operator can never lock themselves out. */
-export async function verifyCredentials(email: string, password: string): Promise<boolean> {
-  const normalized = email.trim().toLowerCase();
-  const allowed = process.env.NEXT_PUBLIC_ALLOWED_EMAIL;
-  const isBootstrapOwner = !!allowed && normalized === allowed.toLowerCase();
+/**
+ * Verify email and password.
+ */
+export async function verifyCredentials(
+  email: string,
+  password: string
+): Promise<boolean> {
+  const normalized = normalizeEmail(email);
+  const bootstrapEmail = getBootstrapEmail();
 
-  const rows = await findUserRows(email);
+  const isBootstrapOwner =
+    !!bootstrapEmail && normalized === bootstrapEmail;
+
+  const rows = await findUserRows(normalized);
+
   const match = isBootstrapOwner
-    ? rows.find((r) => r.email.toLowerCase() === normalized)
-    : rows.find((r) => r.status === "Active");
+    ? rows.find(
+        (row) => normalizeEmail(row.email) === normalized
+      )
+    : rows.find(
+        (row) =>
+          normalizeEmail(row.email) === normalized &&
+          row.status === "Active"
+      );
 
   if (match?.password_hash) {
     return verifyPassword(password, match.password_hash);
   }
-  if (match || isBootstrapOwner) {
+
+  // Preserve the legacy fallback only outside production.
+  if (
+    process.env.NODE_ENV !== "production" &&
+    (match || isBootstrapOwner)
+  ) {
     return password === (process.env.DEMO_PASSWORD ?? "password");
   }
+
   return false;
 }
 
-/** Resolves a signed-in email to its highest-ranked ac_users role. Falls
- *  back to "developer" for the bootstrap email when no row exists yet
- *  (first deploy, before ac_users is seeded). */
+/**
+ * Resolve the highest-ranked role for an email.
+ */
 export async function resolveRole(email: string): Promise<Role> {
-  const rows = await findUserRows(email);
+  const normalized = normalizeEmail(email);
+  const rows = await findUserRows(normalized);
+
   if (rows.length > 0) {
     return rows
-      .map((r) => normalizeRole(r.role))
-      .sort((a, b) => ROLE_RANK[b] - ROLE_RANK[a])[0];
+      .map((row) => normalizeRole(row.role))
+      .sort(
+        (a, b) => ROLE_RANK[b] - ROLE_RANK[a]
+      )[0];
   }
 
-  const allowed = process.env.NEXT_PUBLIC_ALLOWED_EMAIL;
-  if (allowed && email.toLowerCase() === allowed.toLowerCase()) return "developer";
+  const bootstrapEmail = getBootstrapEmail();
+
+  if (bootstrapEmail && normalized === bootstrapEmail) {
+    return "developer";
+  }
 
   return "staff";
 }
 
-/** The ac_users.name for this email, if any row has one set. Used at the
- *  OTP/TOTP login step to populate the session's display name — unlike
- *  Google OAuth, that step has no external profile to pull a name from, so
- *  without this the sidebar/header fell back to the email's local part
- *  (e.g. "jane.smith" instead of "Jane Smith"). */
-export async function resolveDisplayName(email: string): Promise<string | undefined> {
-  const rows = await findUserRows(email);
-  return rows.find((r) => r.name)?.name ?? undefined;
+/**
+ * Resolve the user's display name.
+ */
+export async function resolveDisplayName(
+  email: string
+): Promise<string | undefined> {
+  const normalized = normalizeEmail(email);
+  const rows = await findUserRows(normalized);
+
+  return (
+    rows.find(
+      (row) =>
+        normalizeEmail(row.email) === normalized &&
+        row.name?.trim()
+    )?.name?.trim() || undefined
+  );
 }

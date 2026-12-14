@@ -1,62 +1,204 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { isAuthorizedEmail, resolveRole } from "@/lib/user-directory";
-import { createSessionCookie, SESSION_COOKIE_OPTIONS } from "@/lib/session";
+
+import {
+  isAuthorizedEmail,
+  resolveRole,
+} from "@/lib/user-directory";
+
+import {
+  createSessionCookie,
+  SESSION_COOKIE_OPTIONS,
+} from "@/lib/session";
+
 import { DEFAULT_TENANT_COMPANY } from "@/lib/tenant";
 
-function getPublicOrigin(req: NextRequest): string {
-  if (process.env.NEXT_PUBLIC_APP_URL) {
-    return process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
-  }
+export const dynamic = "force-dynamic";
 
-  const forwardedHost = req.headers.get("x-forwarded-host");
-  const forwardedProto = req.headers.get("x-forwarded-proto") || "https";
+const PRODUCTION_URL = "https://www.travquesttravel.com";
 
-  if (forwardedHost) {
-    return `${forwardedProto}://${forwardedHost}`;
-  }
+type OAuthEnvironment = {
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  NEXT_PUBLIC_GOOGLE_CLIENT_ID?: string;
+  PUBLIC_GOOGLE_CLIENT_ID?: string;
+  NEXT_PUBLIC_APP_URL?: string;
+  APP_URL?: string;
+};
 
-  return new URL(req.url).origin;
+/**
+ * Read application environment variables.
+ */
+function getOAuthEnvironment(): OAuthEnvironment {
+  return {
+    GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI,
+    NEXT_PUBLIC_GOOGLE_CLIENT_ID:
+      process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID,
+    PUBLIC_GOOGLE_CLIENT_ID:
+      process.env.PUBLIC_GOOGLE_CLIENT_ID,
+    NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+    APP_URL: process.env.APP_URL,
+  };
 }
 
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const origin = getPublicOrigin(req);
+/**
+ * Validate and determine the application origin.
+ */
+function getSafeOrigin(
+  env: OAuthEnvironment,
+  req: NextRequest
+): string {
+  const configuredOrigin =
+    env.APP_URL || env.NEXT_PUBLIC_APP_URL;
 
-  const code = searchParams.get("code");
-  const state = searchParams.get("state");
-  const error = searchParams.get("error");
+  if (configuredOrigin) {
+    const parsed = new URL(configuredOrigin);
 
-  const redirectTo =
-    state && state.startsWith("/") && !state.startsWith("//")
-      ? state
-      : "/dashboard";
+    const isHttps = parsed.protocol === "https:";
+    const isLocalhost =
+      parsed.hostname === "localhost" &&
+      parsed.protocol === "http:";
 
-  if (error || !code) {
-    return NextResponse.redirect(
-      `${origin}/login?error=oauth_failed`
-    );
+    if (!isHttps && !isLocalhost) {
+      throw new Error("Invalid application origin.");
+    }
+
+    return parsed.origin;
   }
 
-  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-
-  if (!clientId || !clientSecret) {
-    console.error("Missing Google OAuth credentials.");
-    return NextResponse.redirect(
-      `${origin}/login?error=not_configured`
-    );
+  if (req.nextUrl.hostname === "localhost") {
+    return req.nextUrl.origin;
   }
 
-  // IMPORTANT: This must match the redirect URI used
-  // when initiating Google OAuth.
+  return PRODUCTION_URL;
+}
+
+/**
+ * Validate Google redirect URI.
+ */
+function getGoogleRedirectUri(
+  env: OAuthEnvironment,
+  origin: string
+): string {
   const redirectUri =
-    process.env.GOOGLE_REDIRECT_URI ||
+    env.GOOGLE_REDIRECT_URI ||
     `${origin}/api/auth/google/callback`;
 
+  const parsed = new URL(redirectUri);
+
+  const isHttps = parsed.protocol === "https:";
+  const isLocalhost =
+    parsed.hostname === "localhost" &&
+    parsed.protocol === "http:";
+
+  if (!isHttps && !isLocalhost) {
+    throw new Error("Invalid Google redirect URI.");
+  }
+
+  return parsed.toString();
+}
+
+/**
+ * Accept only internal redirect destinations.
+ */
+function getSafeRedirectPath(
+  state: string | null,
+  origin: string
+): string {
+  if (!state) {
+    return "/dashboard";
+  }
+
+  if (!state.startsWith("/") || state.startsWith("//")) {
+    return "/dashboard";
+  }
+
   try {
-    // 1. Exchange authorization code for Google tokens.
-    const tokenRes = await fetch(
+    const destination = new URL(state, origin);
+
+    if (destination.origin !== origin) {
+      return "/dashboard";
+    }
+
+    return (
+      destination.pathname +
+      destination.search +
+      destination.hash
+    );
+  } catch {
+    return "/dashboard";
+  }
+}
+
+/**
+ * Redirect to the login page with an error.
+ */
+function redirectToLogin(
+  origin: string,
+  error: string
+): NextResponse {
+  const url = new URL("/login", origin);
+
+  url.searchParams.set("error", error);
+
+  return NextResponse.redirect(url);
+}
+
+/**
+ * Google OAuth callback.
+ */
+export async function GET(req: NextRequest) {
+  let origin = PRODUCTION_URL;
+  let stage = "initialization";
+
+  try {
+    // 1. Read environment variables.
+    const env = getOAuthEnvironment();
+
+    origin = getSafeOrigin(env, req);
+
+    const { searchParams } = req.nextUrl;
+
+    const code = searchParams.get("code");
+    const state = searchParams.get("state");
+    const oauthError = searchParams.get("error");
+
+    const redirectTo = getSafeRedirectPath(state, origin);
+
+    if (oauthError || !code) {
+      console.error("Google authorization failed.");
+
+      return redirectToLogin(origin, "oauth_failed");
+    }
+
+    // 2. Validate Google credentials.
+    stage = "credentials";
+
+    const clientId =
+      env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+      env.PUBLIC_GOOGLE_CLIENT_ID;
+
+    const clientSecret = env.GOOGLE_CLIENT_SECRET;
+
+    if (!clientId || !clientSecret) {
+      console.error("Google OAuth configuration is incomplete.", {
+        clientIdPresent: Boolean(clientId),
+        clientSecretPresent: Boolean(clientSecret),
+      });
+
+      return redirectToLogin(origin, "not_configured");
+    }
+
+    // 3. Determine the exact callback URI.
+    stage = "redirect_uri";
+
+    const redirectUri = getGoogleRedirectUri(env, origin);
+
+    // 4. Exchange authorization code for tokens.
+    stage = "token_exchange";
+
+    const tokenResponse = await fetch(
       "https://oauth2.googleapis.com/token",
       {
         method: "POST",
@@ -74,96 +216,129 @@ export async function GET(req: NextRequest) {
       }
     );
 
-    if (!tokenRes.ok) {
-      const tokenError = await tokenRes.text();
-
-      console.error("Google token exchange failed:", {
-        status: tokenRes.status,
-        error: tokenError,
+    if (!tokenResponse.ok) {
+      console.error("Google token exchange failed.", {
+        status: tokenResponse.status,
       });
 
-      return NextResponse.redirect(
-        `${origin}/login?error=token_exchange_failed`
+      return redirectToLogin(
+        origin,
+        "token_exchange_failed"
       );
     }
 
-    const tokens = await tokenRes.json();
+    const tokens = await tokenResponse.json() as {
+      access_token?: string;
+    };
 
-    const accessToken = tokens.access_token;
-
-    if (!accessToken) {
+    if (!tokens.access_token) {
       throw new Error("Google did not return an access token.");
     }
 
-    // 2. Fetch Google user profile.
-    const profileRes = await fetch(
+    // 5. Retrieve Google user profile.
+    stage = "profile";
+
+    const profileResponse = await fetch(
       "https://openidconnect.googleapis.com/v1/userinfo",
       {
         headers: {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${tokens.access_token}`,
         },
         cache: "no-store",
       }
     );
 
-    if (!profileRes.ok) {
-      console.error(
-        "Google profile request failed:",
-        profileRes.status,
-        await profileRes.text()
-      );
+    if (!profileResponse.ok) {
+      console.error("Google profile request failed.", {
+        status: profileResponse.status,
+      });
 
-      return NextResponse.redirect(
-        `${origin}/login?error=profile_failed`
-      );
+      return redirectToLogin(origin, "profile_failed");
     }
 
-    const profile = await profileRes.json();
+    const profile = await profileResponse.json() as {
+      sub?: string;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+      picture?: string;
+    };
 
     if (
       !profile.sub ||
       !profile.email ||
       profile.email_verified !== true
     ) {
-      throw new Error("Google profile is incomplete or email is unverified.");
-    }
-
-    // 3. Check application authorization.
-    const authorized = await isAuthorizedEmail(profile.email);
-
-    if (!authorized) {
-      return NextResponse.redirect(
-        `${origin}/login?error=unauthorized`
+      throw new Error(
+        "Google profile is incomplete or email is unverified."
       );
     }
 
-    // 4. Create application session.
+    const email = profile.email.trim().toLowerCase();
+
+    // 6. Verify application authorization.
+    stage = "authorization";
+
+    const authorized = await isAuthorizedEmail(email);
+
+    if (!authorized) {
+      console.info("Google login denied by application authorization.");
+
+      return redirectToLogin(origin, "unauthorized");
+    }
+
+    // 7. Resolve user role.
+    stage = "role_resolution";
+
+    const role = await resolveRole(email);
+
+    // 8. Create application session.
+    stage = "session_creation";
+
     const session = await createSessionCookie({
-      email: profile.email,
-      name: profile.name || profile.email,
-      role: await resolveRole(profile.email),
+      email,
+      name: profile.name || email,
+      picture: profile.picture,
+      role,
       company: DEFAULT_TENANT_COMPANY,
       provider: "google",
     });
 
-    // 5. Redirect authenticated user.
+    if (!session) {
+      throw new Error("Session creation failed.");
+    }
+
+    // 9. Redirect authenticated user.
+    stage = "response";
+
     const response = NextResponse.redirect(
-      `${origin}${redirectTo}`
+      new URL(redirectTo, origin)
     );
 
-    response.cookies.set(
-      "session",
-      session,
-      SESSION_COOKIE_OPTIONS
-    );
+    response.cookies.set("session", session, {
+      ...SESSION_COOKIE_OPTIONS,
+      httpOnly: true,
+      secure: origin.startsWith("https://"),
+      sameSite: "lax",
+      path: "/",
+    });
+
+    console.info("Google OAuth completed successfully.");
 
     return response;
 
-  } catch (err) {
-    console.error("Google OAuth callback error:", err);
+  } catch (error) {
+    console.error("Google OAuth callback failed.", {
+      stage,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown authentication error",
+    });
 
-    return NextResponse.redirect(
-      `${origin}/login?error=oauth_callback_failed`
+    return redirectToLogin(
+      origin,
+      "oauth_callback_failed"
     );
   }
 }
