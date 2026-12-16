@@ -13,7 +13,8 @@
 		"NEXT_PUBLIC_APP_URL": "https://www.travquesttravel.com",
 		"NEXT_PUBLIC_ALLOWED_EMAIL": "resham.iox@gmail.com",
 		"NEXT_PUBLIC_APP_NAME": "TravQuest Travel",
-		"NEXT_PUBLIC_COMPANY": "TravQuest"
+		"NEXT_PUBLIC_COMPANY": "TravQuest",
+		"R2_PUBLIC_BUCKET": "atlas-public"
 	},
 	"assets": {
 		"directory": ".open-next/assets",
